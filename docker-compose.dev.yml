@@ -1,0 +1,109 @@
+# Development docker-compose with additional services and debug settings
+
+services:
+  # Extend base Kafka service with development settings
+  kafka:
+    environment:
+      # Enable JMX for monitoring
+      KAFKA_JMX_OPTS: "-Dcom.sun.management.jmxremote -Dcom.sun.management.jmxremote.authenticate=false -Dcom.sun.management.jmxremote.ssl=false -Djava.rmi.server.hostname=kafka -Dcom.sun.management.jmxremote.rmi.port=9997"
+      JMX_PORT: 9997
+      
+      # Development-friendly settings
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_SEGMENT_BYTES: 1073741824
+      KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS: 300000
+
+  # Development version of backend with debug enabled
+  shankha-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: production
+    environment:
+      # Override for development
+      DEBUG: 'true'
+      
+      # Database
+      DATABASE_URL: sqlite:///./data/shankha.db
+      
+      # Kafka
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: shankha-notifications-dev
+      KAFKA_GROUP_ID: shankha-consumers-dev
+      
+      # Development settings
+      SERVICE_NAME: shankha-server-dev
+      WEBSOCKET_HEARTBEAT_INTERVAL: 10
+    volumes:
+      # Mount source code for development (if needed)
+      - ./backend:/app:ro
+      - backend_data_dev:/app/data
+      - backend_logs_dev:/app/logs
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "7845", "--reload", "--log-level", "debug"]
+
+  # Always include Kafka UI in development
+  kafka-ui:
+    profiles: []  # Remove profile to always start
+    environment:
+      # Add additional development clusters if needed
+      KAFKA_CLUSTERS_0_NAME: shankha-dev-cluster
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_METRICS_PORT: 9997
+      # Enable advanced features
+      DYNAMIC_CONFIG_ENABLED: 'true'
+      AUTH_TYPE: DISABLED
+
+  # Redis for development/testing (alternative to Kafka for some use cases)
+  redis:
+    image: redis:7-alpine
+    container_name: shankha-redis-dev
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data_dev:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - shankha-network
+    profiles:
+      - redis
+
+  # PostgreSQL for development (alternative to SQLite)
+  postgres:
+    image: postgres:15-alpine
+    container_name: shankha-postgres-dev
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: shankha_dev
+      POSTGRES_USER: shankha
+      POSTGRES_PASSWORD: shankha_dev_password
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    volumes:
+      - postgres_data_dev:/var/lib/postgresql/data
+      - ./backend/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shankha -d shankha_dev"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - shankha-network
+    profiles:
+      - postgres
+
+volumes:
+  backend_data_dev:
+    driver: local
+  backend_logs_dev:
+    driver: local
+  redis_data_dev:
+    driver: local
+  postgres_data_dev:
+    driver: local

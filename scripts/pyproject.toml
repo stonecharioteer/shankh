@@ -1,0 +1,30 @@
+[project]
+name = "shankha-cli"
+version = "0.1.0"
+description = "CLI tools for testing Shankha notification service"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "typer>=0.9.0",
+    "httpx>=0.25.2",
+    "websockets>=12.0",
+    "zeroconf>=0.131.0",
+    "rich>=13.7.0",
+    "pydantic>=2.5.0",
+]
+
+[project.scripts]
+shankha = "shankha_cli.main:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+select = ["E", "F", "W", "I"]
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
