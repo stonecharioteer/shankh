@@ -4,6 +4,7 @@ Network service discovery using mDNS for Shankha.
 
 import asyncio
 import logging
+import os
 import socket
 from typing import Dict, List, Optional
 
@@ -34,13 +35,14 @@ class ServiceDiscovery:
         self.service_info: Optional[ServiceInfo] = None
 
     def get_local_ip(self) -> str:
-        """Get the local IP address."""
+        """Get the local IP address for mDNS advertisement."""
         try:
             # Connect to a remote address to determine the local IP
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                 s.connect(("8.8.8.8", 80))
                 return s.getsockname()[0]
-        except Exception:
+        except Exception as e:
+            logger.warning(f"Could not determine local IP: {e}")
             # Fallback to localhost if unable to determine IP
             return "127.0.0.1"
 

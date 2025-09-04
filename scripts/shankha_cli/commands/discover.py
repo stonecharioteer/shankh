@@ -43,6 +43,7 @@ def discover_command(
             table.add_column("Version", style="green")
             
             if verbose:
+                table.add_column("Discovered IP", style="dim")
                 table.add_column("Server", style="dim")
                 table.add_column("Features", style="blue")
 
@@ -59,6 +60,7 @@ def discover_command(
                 if verbose:
                     features = service.properties.get("features", "")
                     row.extend([
+                        service.discovered_address,
                         service.server_name,
                         features
                     ])

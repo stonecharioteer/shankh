@@ -95,7 +95,8 @@ class ShankhaServiceDiscovery:
 
     def get_service_url(self, service: ShankhaService, protocol: str = "http") -> str:
         """Get the service URL for HTTP/WebSocket connections."""
-        address = service.addresses[0] if service.addresses else "localhost"
+        # Use the resolved primary address that clients can actually connect to
+        address = service.primary_address
         return f"{protocol}://{address}:{service.port}"
 
     def get_websocket_url(self, service: ShankhaService) -> str:
