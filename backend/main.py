@@ -8,12 +8,18 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from core.config import settings
 from core.discovery import start_service_discovery, stop_service_discovery
+from api.notifications import router as notifications_router
+from api.devices import router as devices_router
+from api.websocket import router as websocket_router
 
 # Create FastAPI app
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     description="Self-hosted notification service for Android phones",
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url="/openapi.json",
 )
 
 # Add CORS middleware
@@ -24,6 +30,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Include API routers
+app.include_router(notifications_router, prefix="/api/v1")
+app.include_router(devices_router, prefix="/api/v1")
+app.include_router(websocket_router)
 
 
 @app.get("/health")
@@ -38,11 +49,26 @@ async def health_check():
 
 @app.get("/")
 async def root():
-    """Root endpoint."""
+    """Root endpoint with API information."""
     return {
         "message": f"Welcome to {settings.app_name}",
         "version": settings.app_version,
-        "docs": "/docs",
+        "description": "Self-hosted notification service for Android phones",
+        "api": {
+            "version": "v1",
+            "base_url": "/api/v1",
+            "endpoints": {
+                "notifications": "/api/v1/notifications",
+                "devices": "/api/v1/devices",
+                "websocket": "/ws/{device_id}",
+            }
+        },
+        "documentation": {
+            "swagger_ui": "/docs",
+            "redoc": "/redoc",
+            "openapi_spec": "/openapi.json"
+        },
+        "health": "/health",
     }
 
 
