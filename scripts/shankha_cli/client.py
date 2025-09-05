@@ -47,37 +47,33 @@ class ShankhaClient:
 
     async def register_device(self, device: DeviceRegistration) -> dict:
         """Register a new device."""
-        response = await self.client.post("/devices/register", json=device.model_dump())
+        response = await self.client.post("/api/v1/devices/register", json=device.model_dump())
         response.raise_for_status()
         return response.json()
 
     async def send_notification(self, notification: NotificationRequest) -> NotificationResponse:
         """Send a notification."""
-        response = await self.client.post("/notifications", json=notification.model_dump())
+        response = await self.client.post("/api/v1/notifications/send", json=notification.model_dump())
         response.raise_for_status()
         
         data = response.json()
-        if data.get("success"):
-            return NotificationResponse(**data["data"])
-        else:
-            raise RuntimeError(f"Failed to send notification: {data.get('message')}")
+        # The API returns the notification directly, not wrapped in success/data
+        return NotificationResponse(**data)
 
     async def get_notifications(
         self, device_id: str, limit: int = 50, page: int = 1
     ) -> List[NotificationResponse]:
         """Get notifications for a device."""
         params = {"device_id": device_id, "per_page": limit, "page": page}
-        response = await self.client.get("/notifications", params=params)
+        response = await self.client.get("/api/v1/notifications/", params=params)
         response.raise_for_status()
         
         data = response.json()
-        if data.get("success"):
-            return [NotificationResponse(**item) for item in data["data"]["notifications"]]
-        return []
+        return [NotificationResponse(**item) for item in data.get("notifications", [])]
 
     async def acknowledge_notification(self, notification_id: str) -> bool:
         """Acknowledge a notification as received."""
-        response = await self.client.post(f"/notifications/{notification_id}/ack")
+        response = await self.client.post(f"/api/v1/notifications/{notification_id}/ack")
         response.raise_for_status()
         
         data = response.json()
@@ -86,11 +82,11 @@ class ShankhaClient:
     async def get_device_info(self, device_id: str) -> Optional[dict]:
         """Get device information."""
         try:
-            response = await self.client.get(f"/devices/{device_id}")
+            response = await self.client.get(f"/api/v1/devices/{device_id}")
             response.raise_for_status()
             
             data = response.json()
-            return data.get("data") if data.get("success") else None
+            return data
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 404:
                 return None
