@@ -165,14 +165,52 @@ class NotificationSubscriber:
 def subscribe_command(
     device_id: str = typer.Argument(..., help="Device ID to subscribe for"),
     server: Optional[str] = typer.Option(
-        None, "--server", "-s", help="WebSocket URL (auto-discover if not provided)"
+        None, "--server", "-s", help="WebSocket URL (auto-discovers via mDNS if not provided)"
     ),
     auto_ack: bool = typer.Option(
-        True, "--auto-ack/--no-auto-ack", help="Automatically acknowledge notifications"
+        True, "--auto-ack/--no-auto-ack", help="Automatically acknowledge received notifications"
     ),
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detailed connection and notification info"),
 ) -> None:
-    """Subscribe to real-time notifications for a device."""
+    """Subscribe to real-time notifications for a device.
+    
+    🐚 SHANKHA SUBSCRIBE CHEATSHEET:
+    
+    ✨ QUICK EXAMPLES:
+    
+    Subscribe to your device:
+    $ shankha subscribe my-phone
+    
+    Subscribe with verbose details:
+    $ shankha subscribe laptop --verbose
+    
+    Subscribe without auto-acknowledgment:
+    $ shankha subscribe tablet --no-auto-ack
+    
+    Subscribe to specific server:
+    $ shankha subscribe device1 -s ws://192.168.1.100:7845
+    
+    🔄 WHAT HAPPENS:
+    1. 📡 Auto-discovers Shankha server via mDNS (unless -s specified)
+    2. 🔗 Establishes WebSocket connection to server
+    3. 👂 Listens for real-time notifications for your device ID
+    4. 🎨 Displays notifications with beautiful formatting and priority colors
+    5. ✅ Auto-acknowledges notifications (unless --no-auto-ack)
+    
+    🎨 NOTIFICATION DISPLAY:
+    • LOW priority    - Dim white text
+    • NORMAL priority - White text (default)
+    • HIGH priority   - Yellow text  
+    • URGENT priority - Red bold text
+    
+    💡 TIPS:
+    • Press Ctrl+C to stop subscribing
+    • Use different terminals to subscribe to multiple devices
+    • Send test notifications with: shankha notify <device-id> -t "Test" -m "Hello"
+    • Use 'shankha discover' to find available servers first
+    
+    🚀 WORKFLOW: Start subscribing, then send notifications from another terminal!
+    """
     
     async def run_subscriber():
         websocket_url = server

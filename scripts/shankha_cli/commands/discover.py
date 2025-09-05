@@ -16,9 +16,41 @@ console = Console()
 
 def discover_command(
     timeout: float = typer.Option(5.0, "--timeout", "-t", help="Discovery timeout in seconds"),
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detailed service information"),
 ) -> None:
-    """Discover Shankha services on the network."""
+    """Discover Shankha services on the network.
+    
+    🐚 SHANKHA DISCOVER CHEATSHEET:
+    
+    ✨ QUICK EXAMPLES:
+    
+    Find all Shankha servers:
+    $ shankha discover
+    
+    Quick scan (2 second timeout):
+    $ shankha discover -t 2
+    
+    Detailed service info:
+    $ shankha discover --verbose
+    
+    🔍 WHAT IT FINDS:
+    • Shankha servers running on your local network
+    • Their IP addresses and ports
+    • Service versions and features
+    • Ready-to-use URLs for HTTP API and WebSocket
+    
+    📡 HOW IT WORKS:
+    Uses mDNS (multicast DNS) to automatically find services advertising 
+    as '_shankha._tcp.local.' on your network - zero configuration needed!
+    
+    💡 TIPS:
+    • Run this first to see what Shankha servers are available
+    • Copy the URLs from output for manual --server commands
+    • Use --verbose to see original discovered IPs vs resolved client IPs
+    • Increase --timeout if you have a slow network
+    
+    🚀 NEXT STEPS: Use discovered URLs with notify/subscribe commands!
+    """
     
     async def run_discovery():
         console.print(f"[yellow]Scanning for Shankha services (timeout: {timeout}s)...[/yellow]")

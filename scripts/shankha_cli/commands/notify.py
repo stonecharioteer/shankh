@@ -21,20 +21,50 @@ def notify_command(
     title: str = typer.Option(..., "--title", "-t", help="Notification title"),
     message: str = typer.Option(..., "--message", "-m", help="Notification message"),
     priority: NotificationPriority = typer.Option(
-        NotificationPriority.NORMAL, "--priority", "-p", help="Notification priority"
+        NotificationPriority.NORMAL, "--priority", "-p", help="Notification priority (low, normal, high, urgent)"
     ),
-    category: Optional[str] = typer.Option(None, "--category", "-c", help="Notification category"),
-    action_url: Optional[str] = typer.Option(None, "--url", "-u", help="Action URL"),
-    ttl_hours: Optional[int] = typer.Option(None, "--ttl", help="Time-to-live in hours"),
+    category: Optional[str] = typer.Option(None, "--category", "-c", help="Notification category (optional grouping)"),
+    action_url: Optional[str] = typer.Option(None, "--url", "-u", help="Action URL for clickable notifications"),
+    ttl_hours: Optional[int] = typer.Option(None, "--ttl", help="Time-to-live in hours (auto-expire)"),
     metadata: Optional[str] = typer.Option(
-        None, "--metadata", help="JSON metadata (e.g., '{\"key\":\"value\"}')"
+        None, "--metadata", help="JSON metadata for custom data"
     ),
     server: Optional[str] = typer.Option(
-        None, "--server", "-s", help="Server URL (auto-discover if not provided)"
+        None, "--server", "-s", help="Server URL (auto-discovers via mDNS if not provided)"
     ),
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detailed notification info"),
 ) -> None:
-    """Send a notification to a device."""
+    """Send a notification to a device.
+    
+    🐚 SHANKHA NOTIFY CHEATSHEET:
+    
+    ✨ QUICK EXAMPLES:
+    
+    Basic notification:
+    $ shankha notify my-phone -t "Hello" -m "Test message"
+    
+    High priority alert:
+    $ shankha notify laptop -t "Server Alert" -m "High CPU usage" -p high
+    
+    Categorized with TTL:
+    $ shankha notify mobile -t "Reminder" -m "Meeting in 1 hour" -c reminders --ttl 2
+    
+    With action URL:
+    $ shankha notify tablet -t "New Email" -m "Click to read" -u https://mail.example.com
+    
+    Custom server:
+    $ shankha notify device1 -t "Test" -m "Hello" -s http://192.168.1.100:7845
+    
+    📋 PRIORITY LEVELS:
+    • low     - Minor notifications, subtle display
+    • normal  - Standard notifications (default)  
+    • high    - Important, prominent display
+    • urgent  - Critical alerts, immediate attention
+    
+    🏷️ USEFUL CATEGORIES: system, alerts, reminders, social, work
+    
+    💡 TIP: Use 'shankha discover' to find available servers on your network!
+    """
     
     async def send_notification():
         # Parse metadata if provided

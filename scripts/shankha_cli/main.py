@@ -28,10 +28,25 @@ def main(
     ),
 ) -> None:
     """
-    🐚 Shankha CLI - Test and interact with your self-hosted notification service.
+    🐚 Shankha CLI - Self-hosted notification service toolkit.
     
-    Use [bold]discover[/bold] to find services, [bold]notify[/bold] to send notifications,
-    and [bold]subscribe[/bold] to receive real-time notifications.
+    ✨ QUICK START WORKFLOW:
+    
+    1. [bold cyan]shankha discover[/bold cyan]        - Find Shankha servers on your network
+    2. [bold green]shankha subscribe my-phone[/bold green]  - Listen for notifications (in one terminal)  
+    3. [bold yellow]shankha notify my-phone -t "Hello" -m "Test"[/bold yellow] - Send notification (in another terminal)
+    
+    🎯 MAIN COMMANDS:
+    
+    • [bold]discover[/bold]   - Auto-find Shankha servers via mDNS (zero-config!)
+    • [bold]notify[/bold]     - Send notifications with priorities and rich formatting
+    • [bold]subscribe[/bold]  - Real-time WebSocket listener with beautiful display
+    • [bold]status[/bold]     - Check server health and connectivity
+    • [bold]register[/bold]   - Register devices with the server
+    • [bold]list[/bold]       - View notification history for devices
+    
+    💡 TIP: All commands auto-discover servers, or use --server for specific URLs.
+    Use [bold]--help[/bold] on any command for detailed examples and cheatsheets!
     """
     if version:
         console.print(f"[bold cyan]Shankha CLI[/bold cyan] version [green]{__version__}[/green]")
