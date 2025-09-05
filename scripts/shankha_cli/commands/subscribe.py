@@ -45,12 +45,18 @@ class NotificationSubscriber:
                     f"{self.websocket_url}/ws/{self.device_id}",
                     ping_interval=30,
                     ping_timeout=10,
+                    close_timeout=1,  # Quick close on exit
                 ) as websocket:
                     self.connected = True
                     console.print(f"[green]✓ Connected! Listening for notifications...[/green]")
                     console.print("[dim]Press Ctrl+C to stop[/dim]\n")
 
-                    await self.listen_for_notifications(websocket)
+                    try:
+                        await self.listen_for_notifications(websocket)
+                    except (KeyboardInterrupt, asyncio.CancelledError):
+                        console.print("\n[yellow]Closing connection...[/yellow]")
+                        self.should_stop = True
+                        break
                     break
 
             except ConnectionClosed:
@@ -74,28 +80,34 @@ class NotificationSubscriber:
     async def listen_for_notifications(self, websocket) -> None:
         """Listen for incoming notifications."""
         try:
-            async for message in websocket:
-                if self.should_stop:
+            while not self.should_stop:
+                try:
+                    # Use wait_for with timeout to make it responsive to should_stop
+                    message = await asyncio.wait_for(websocket.recv(), timeout=1.0)
+                    
+                    try:
+                        data = json.loads(message)
+                        ws_message = WebSocketMessage(**data)
+                        
+                        if ws_message.type == "notification":
+                            await self.handle_notification(ws_message, websocket)
+                        elif ws_message.type == "heartbeat":
+                            await self.handle_heartbeat(ws_message)
+                        elif ws_message.type == "error":
+                            await self.handle_error(ws_message)
+                        
+                    except json.JSONDecodeError:
+                        console.print(f"[red]Received invalid JSON: {message}[/red]")
+                    except Exception as e:
+                        console.print(f"[red]Error processing message: {e}[/red]")
+                        
+                except asyncio.TimeoutError:
+                    # Timeout is normal, just continue the loop to check should_stop
+                    continue
+                except ConnectionClosed:
+                    console.print("[yellow]Connection closed by server[/yellow]")
                     break
                     
-                try:
-                    data = json.loads(message)
-                    ws_message = WebSocketMessage(**data)
-                    
-                    if ws_message.type == "notification":
-                        await self.handle_notification(ws_message, websocket)
-                    elif ws_message.type == "heartbeat":
-                        await self.handle_heartbeat(ws_message)
-                    elif ws_message.type == "error":
-                        await self.handle_error(ws_message)
-                    
-                except json.JSONDecodeError:
-                    console.print(f"[red]Received invalid JSON: {message}[/red]")
-                except Exception as e:
-                    console.print(f"[red]Error processing message: {e}[/red]")
-                    
-        except ConnectionClosed:
-            console.print("[yellow]Connection closed[/yellow]")
         except Exception as e:
             console.print(f"[red]Error listening for messages: {e}[/red]")
 
@@ -229,16 +241,6 @@ def subscribe_command(
         # Create subscriber
         subscriber = NotificationSubscriber(device_id, websocket_url)
         
-        # Setup signal handler for graceful shutdown
-        def signal_handler():
-            console.print("\n[yellow]Stopping subscriber...[/yellow]")
-            subscriber.stop()
-
-        # Handle Ctrl+C
-        if hasattr(signal, 'SIGINT'):
-            loop = asyncio.get_event_loop()
-            loop.add_signal_handler(signal.SIGINT, signal_handler)
-
         try:
             # Show connection info
             if verbose:
@@ -264,8 +266,20 @@ def subscribe_command(
         finally:
             console.print(f"\n[green]Received {subscriber.notifications_received} notifications total[/green]")
 
-    # Run the async subscriber
-    asyncio.run(run_subscriber())
+    # Run the async subscriber with proper signal handling
+    try:
+        if hasattr(signal, 'SIGINT'):
+            # Setup signal handler
+            def signal_handler(signum, frame):
+                console.print("\n[yellow]Interrupted by signal, stopping...[/yellow]")
+                raise KeyboardInterrupt()
+            
+            signal.signal(signal.SIGINT, signal_handler)
+            
+        asyncio.run(run_subscriber())
+    except KeyboardInterrupt:
+        console.print("[yellow]Subscription stopped by user[/yellow]")
+        raise typer.Exit(0)
 
 
 def register_subscribe_commands(app: typer.Typer) -> None:
