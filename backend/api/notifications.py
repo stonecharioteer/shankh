@@ -171,10 +171,13 @@ async def send_notification(notification: NotificationCreate):
     # Create the notification
     created_notification = await create_notification(notification)
     
-    # TODO: Trigger immediate delivery via Kafka
-    # For now, mark as delivered for demo purposes
-    created_notification.is_delivered = True
-    created_notification.delivered_at = datetime.utcnow()
+    # Trigger immediate delivery via WebSocket
+    from .websocket import send_notification_via_websocket
+    websocket_success = await send_notification_via_websocket(created_notification)
+    
+    # Mark as delivered based on WebSocket success
+    created_notification.is_delivered = websocket_success
+    created_notification.delivered_at = datetime.utcnow() if websocket_success else None
     created_notification.delivery_attempts = 1
     
     notifications_storage[created_notification.id] = created_notification

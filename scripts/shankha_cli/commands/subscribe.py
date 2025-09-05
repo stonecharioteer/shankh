@@ -42,7 +42,7 @@ class NotificationSubscriber:
                 console.print(f"[yellow]Connecting to {self.websocket_url}[/yellow]")
                 
                 async with websockets.connect(
-                    f"{self.websocket_url}/notifications/stream/{self.device_id}",
+                    f"{self.websocket_url}/ws/{self.device_id}",
                     ping_interval=30,
                     ping_timeout=10,
                 ) as websocket:

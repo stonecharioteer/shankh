@@ -190,11 +190,11 @@ async def send_notification_via_websocket(notification):
     """Send notification to device via WebSocket if connected."""
     success = await manager.send_personal_message({
         "type": "notification",
-        "notification": {
-            "id": notification.id,
+        "data": {
+            "notification_id": notification.id,
             "title": notification.title,
             "message": notification.message,
-            "priority": notification.priority,
+            "priority": notification.priority.value if hasattr(notification.priority, 'value') else notification.priority,
             "category": notification.category,
             "action_url": notification.action_url,
             "metadata": notification.metadata,
