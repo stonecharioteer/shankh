@@ -73,6 +73,8 @@ services:
       # Service discovery
       SERVICE_DISCOVERY_ENABLED: 'true'
       SERVICE_NAME: shankha-server
+      # ADVERTISE_ADDRESS: "192.168.100.150"  # Uncomment and set for network deployment  
+      # ADVERTISE_ADDRESS: "127.0.0.1"        # Uncomment for explicit localhost
       
       # Notification settings
       MAX_NOTIFICATIONS_PER_DEVICE: 1000

@@ -112,7 +112,126 @@ Self-hosted notification service for Android phones with local network deploymen
 **Network Architecture**:
 - Internal Docker network for backend services
 - Exposed port for API access from LAN
-- mDNS/Avahi for service discovery (optional)
+- mDNS service discovery for automatic network detection
+
+## Service Discovery Architecture
+
+### mDNS Implementation
+**Technology**: Zeroconf (mDNS) for network service discovery
+**Service Type**: `_shankha._tcp.local.`
+
+### Advertise Address Resolution Approaches
+
+#### Chosen Approach: Environment Variable + Auto-Detection
+The selected implementation provides flexibility through configuration with intelligent fallbacks:
+
+**Configuration Options**:
+1. **Explicit Configuration**: `ADVERTISE_ADDRESS` environment variable
+   ```yaml
+   environment:
+     ADVERTISE_ADDRESS: "192.168.100.150"  # For network deployment
+     ADVERTISE_ADDRESS: "127.0.0.1"        # For localhost-only
+   ```
+
+2. **Auto-Detection Logic** (when not explicitly configured):
+   - **Docker Detection**: Check if running in container (`/.dockerenv`, cgroups)
+   - **Host IP Discovery**: Attempt to detect Docker host IP through:
+     - Default route gateway analysis (`/proc/net/route`)
+     - `host.docker.internal` resolution
+     - `ip route show default` parsing
+   - **Fallback Strategy**: Use localhost for Docker bridge IPs (172.x.x.x)
+
+**Client Resolution**:
+- CLI clients no longer need IP translation logic
+- Direct connection to advertised addresses
+- Service discovery provides immediately usable URLs
+
+#### Alternative Approaches Considered
+
+1. **Docker Host Networking**
+   ```yaml
+   services:
+     shankha-backend:
+       network_mode: host  # Use host network directly
+   ```
+   - **Pros**: Simple, no IP translation needed
+   - **Cons**: Loses Docker network isolation, port conflicts possible
+   - **Not Chosen**: Reduces containerization benefits
+
+2. **Client-Side IP Translation** (Previous implementation)
+   ```python
+   # Client translates discovered IPs
+   if ip.startswith("172."):
+       return "127.0.0.1"
+   ```
+   - **Pros**: Works for simple Docker cases
+   - **Cons**: Hardcoded assumptions, breaks real network deployments
+   - **Not Chosen**: Too restrictive, architectural violation
+
+3. **Multiple Address Advertisement**
+   ```python
+   # Advertise both container and host IPs
+   addresses = [container_ip, host_ip, "127.0.0.1"]
+   ```
+   - **Pros**: Client can try multiple addresses
+   - **Cons**: Complex client logic, potential connection confusion
+   - **Not Chosen**: Adds unnecessary complexity
+
+4. **DNS-Based Discovery**
+   - **Pros**: More flexible than mDNS
+   - **Cons**: Requires DNS server setup, not zero-config
+   - **Not Chosen**: Against zero-configuration goals
+
+### Implementation Details
+
+**Backend Service Discovery** (`backend/core/discovery.py`):
+```python
+class ServiceDiscovery:
+    def get_advertise_ip(self) -> str:
+        if settings.advertise_address:
+            return settings.advertise_address  # Explicit config
+        return self._detect_best_advertise_ip()  # Auto-detect
+        
+    def _detect_best_advertise_ip(self) -> str:
+        if self._is_running_in_docker():
+            host_ip = self._get_docker_host_ip()
+            if host_ip:
+                return host_ip  # Use Docker host IP
+        return self._get_local_ip()  # Use container/local IP
+```
+
+**CLI Service Discovery** (`scripts/shankha_cli/discovery.py`):
+```python
+# Direct connection to advertised address
+service_url = f"http://{service.addresses[0]}:{service.port}"
+```
+
+### Usage Scenarios
+
+1. **Local Development** (Docker Compose):
+   - Auto-detects Docker host IP or falls back to localhost
+   - No configuration required
+
+2. **Network Deployment** (Server on 192.168.x.x):
+   ```yaml
+   environment:
+     ADVERTISE_ADDRESS: "192.168.100.150"
+   ```
+   - Clients discover and connect directly to network IP
+
+3. **Localhost Only**:
+   ```yaml
+   environment:
+     ADVERTISE_ADDRESS: "127.0.0.1"
+   ```
+   - Explicit localhost restriction
+
+### Benefits of Chosen Approach
+- **Zero Configuration**: Works out-of-the-box for Docker development
+- **Network Flexible**: Supports real network deployments via environment variable
+- **Architecture Clean**: Backend advertises truth, no client-side guessing
+- **Debug Friendly**: Verbose mode shows both discovered and resolved addresses
+- **Future Proof**: Easily extensible for new deployment scenarios
 
 ## Data Models
 

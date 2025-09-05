@@ -40,37 +40,13 @@ class ShankhaService(BaseModel):
     @property
     def primary_address(self) -> str:
         """Get the primary address for connecting."""
-        if not self.addresses:
-            return "localhost"
-        
-        # Get the first address and resolve it for client connectivity
-        discovered_ip = self.addresses[0]
-        return self._resolve_client_address(discovered_ip)
+        # Backend now advertises the correct IP, so use it directly
+        return self.addresses[0] if self.addresses else "localhost"
     
     @property  
     def discovered_address(self) -> str:
-        """Get the originally discovered address (for debugging)."""
+        """Get the discovered address (same as primary now).""" 
         return self.addresses[0] if self.addresses else "unknown"
-    
-    def _resolve_client_address(self, ip: str) -> str:
-        """Resolve the best IP address for clients to connect to."""
-        # Docker container IPs (typically 172.x.x.x) should be localhost for external clients
-        if ip.startswith("172."):
-            return "127.0.0.1"
-        
-        # Docker default bridge network
-        if ip.startswith("172.17."):
-            return "127.0.0.1"
-            
-        # Common local network ranges are fine to use directly
-        if (ip.startswith("192.168.") or 
-            ip.startswith("10.") or 
-            ip.startswith("169.254.") or
-            ip == "127.0.0.1"):
-            return ip
-            
-        # For any other IP, assume localhost is safer
-        return "127.0.0.1"
 
 
 class NotificationRequest(BaseModel):

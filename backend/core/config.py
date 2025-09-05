@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     service_name: str = Field(default="shankha-server", description="mDNS service name")
     service_type: str = Field(default="_shankha._tcp.local.", description="mDNS service type")
     discovery_port: int = Field(default=7845, description="Port advertised for discovery")
+    advertise_address: Optional[str] = Field(
+        default=None, 
+        description="IP address to advertise for discovery (auto-detect if not set)"
+    )
 
     # Database configuration
     database_url: str = Field(

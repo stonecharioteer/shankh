@@ -34,21 +34,114 @@ class ServiceDiscovery:
         self.async_zeroconf: Optional[AsyncZeroconf] = None
         self.service_info: Optional[ServiceInfo] = None
 
-    def get_local_ip(self) -> str:
-        """Get the local IP address for mDNS advertisement."""
+    def get_advertise_ip(self) -> str:
+        """Get the IP address to advertise for mDNS discovery."""
+        # Check if explicitly configured
+        if settings.advertise_address:
+            logger.info(f"Using configured advertise address: {settings.advertise_address}")
+            return settings.advertise_address
+        
+        # Auto-detect the best IP to advertise
         try:
-            # Connect to a remote address to determine the local IP
+            detected_ip = self._detect_best_advertise_ip()
+            logger.info(f"Auto-detected advertise address: {detected_ip}")
+            return detected_ip
+        except Exception as e:
+            logger.warning(f"Could not auto-detect advertise IP: {e}")
+            return "127.0.0.1"
+    
+    def _detect_best_advertise_ip(self) -> str:
+        """Auto-detect the best IP address to advertise."""
+        # First, get our container/local IP
+        container_ip = self._get_local_ip()
+        
+        # Check if we're in Docker and try to get host IP
+        if self._is_running_in_docker():
+            # Try to get the Docker host IP
+            host_ip = self._get_docker_host_ip()
+            if host_ip and host_ip != container_ip:
+                logger.info(f"Detected Docker environment - container IP: {container_ip}, host IP: {host_ip}")
+                # For Docker, advertise the host IP so external clients can reach us
+                return host_ip
+        
+        # If we got a Docker bridge IP (172.x.x.x), use localhost instead
+        if container_ip.startswith("172."):
+            logger.info(f"Container has Docker bridge IP {container_ip}, advertising localhost instead")
+            return "127.0.0.1"
+        
+        # Otherwise use the detected IP directly
+        return container_ip
+    
+    def _get_local_ip(self) -> str:
+        """Get the local IP address of this container/machine."""
+        try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                 s.connect(("8.8.8.8", 80))
                 return s.getsockname()[0]
         except Exception as e:
             logger.warning(f"Could not determine local IP: {e}")
-            # Fallback to localhost if unable to determine IP
             return "127.0.0.1"
+    
+    def _get_docker_host_ip(self) -> Optional[str]:
+        """Try to determine the Docker host IP address."""
+        try:
+            # Method 1: Check Docker gateway (usually host IP)
+            with open("/proc/net/route", "r") as f:
+                for line in f:
+                    fields = line.strip().split()
+                    if len(fields) >= 3 and fields[1] == "00000000":  # Default route
+                        gateway_hex = fields[2]
+                        # Convert hex to IP
+                        gateway_ip = socket.inet_ntoa(bytes.fromhex(gateway_hex)[::-1])
+                        if not gateway_ip.startswith("127.") and not gateway_ip.startswith("0."):
+                            return gateway_ip
+            
+            # Method 2: Try connecting to host.docker.internal (if available)
+            try:
+                host_ip = socket.gethostbyname("host.docker.internal")
+                if host_ip and not host_ip.startswith("127."):
+                    return host_ip
+            except socket.gaierror:
+                pass
+                
+            # Method 3: Parse default route gateway
+            import subprocess
+            result = subprocess.run(
+                ["ip", "route", "show", "default"],
+                capture_output=True,
+                text=True,
+                timeout=5
+            )
+            if result.returncode == 0:
+                parts = result.stdout.split()
+                if "via" in parts:
+                    gateway_idx = parts.index("via") + 1
+                    if gateway_idx < len(parts):
+                        gateway_ip = parts[gateway_idx]
+                        return gateway_ip
+                        
+        except Exception as e:
+            logger.debug(f"Could not detect Docker host IP: {e}")
+        
+        return None
+    
+    def _is_running_in_docker(self) -> bool:
+        """Check if the service is running inside a Docker container."""
+        try:
+            # Check for .dockerenv file (created by Docker)
+            if os.path.exists("/.dockerenv"):
+                return True
+            
+            # Check cgroup for docker indicators  
+            with open("/proc/1/cgroup", "r") as f:
+                cgroup_content = f.read()
+                return "docker" in cgroup_content or "containerd" in cgroup_content
+        except Exception:
+            return False
 
     def create_service_info(self) -> ServiceInfo:
         """Create ServiceInfo for mDNS advertisement."""
-        local_ip = self.get_local_ip()
+        advertise_ip = self.get_advertise_ip()
         
         # Service properties (TXT records)
         properties = {
@@ -62,7 +155,7 @@ class ServiceDiscovery:
         self.service_info = ServiceInfo(
             self.service_type,
             f"{self.service_name}.{self.service_type}",
-            addresses=[socket.inet_aton(local_ip)],
+            addresses=[socket.inet_aton(advertise_ip)],
             port=self.port,
             properties=properties,
             server=f"{socket.gethostname()}.local.",
@@ -80,10 +173,10 @@ class ServiceDiscovery:
             service_info = self.create_service_info()
             self.zeroconf.register_service(service_info)
             
-            local_ip = self.get_local_ip()
+            advertise_ip = self.get_advertise_ip()
             logger.info(
                 f"Started advertising Shankha service: "
-                f"{self.service_name} at {local_ip}:{self.port}"
+                f"{self.service_name} at {advertise_ip}:{self.port}"
             )
             logger.info(f"Service type: {self.service_type}")
         except Exception as e:
