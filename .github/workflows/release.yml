@@ -1,0 +1,265 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  release:
+    types: [published]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: shankha
+
+jobs:
+  build-and-test:
+    name: Build and Test Release
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # Full history for changelog
+    
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+    
+    - name: Generate requirements.txt
+      working-directory: ./backend
+      run: |
+        pip install uv
+        uv export --format requirements-txt --no-editable | sed '/^\.$/d' > requirements.txt
+    
+    - name: Build Docker image for testing
+      uses: docker/build-push-action@v5
+      with:
+        context: ./backend
+        push: false
+        tags: shankha-backend:release-test
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+    
+    - name: Test release build
+      run: |
+        docker run --rm -d --name shankha-release-test \
+          -p 7845:7845 \
+          -e SERVICE_DISCOVERY_ENABLED=false \
+          shankha-backend:release-test
+        
+        sleep 15
+        
+        # Test critical endpoints
+        curl -f http://localhost:7845/health
+        curl -f http://localhost:7845/ | jq '.version'
+        curl -f http://localhost:7845/openapi.json | jq '.info.version'
+        
+        docker stop shankha-release-test
+
+  publish-docker-image:
+    name: Publish Docker Image
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    if: github.event_name == 'release'
+    
+    permissions:
+      contents: read
+      packages: write
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+    
+    - name: Log in to Container Registry
+      uses: docker/login-action@v3
+      with:
+        registry: ${{ env.REGISTRY }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    
+    - name: Extract metadata
+      id: meta
+      uses: docker/metadata-action@v5
+      with:
+        images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
+        tags: |
+          type=ref,event=tag
+          type=semver,pattern={{version}}
+          type=semver,pattern={{major}}.{{minor}}
+          type=semver,pattern={{major}}
+          type=raw,value=latest,enable={{is_default_branch}}
+    
+    - name: Generate requirements.txt
+      working-directory: ./backend
+      run: |
+        pip install uv
+        uv export --format requirements-txt --no-editable | sed '/^\.$/d' > requirements.txt
+    
+    - name: Build and push Docker image
+      uses: docker/build-push-action@v5
+      with:
+        context: ./backend
+        push: true
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        platforms: linux/amd64,linux/arm64
+
+  create-release-assets:
+    name: Create Release Assets
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    if: github.event_name == 'release'
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    
+    - name: Install uv
+      run: pip install uv
+    
+    - name: Create CLI distribution
+      working-directory: ./scripts
+      run: |
+        # Build CLI wheel
+        uv build
+        
+        # Create standalone executable (if possible)
+        uv add --dev pyinstaller
+        uv run pyinstaller --onefile --name shankha shankha_cli/main.py || true
+    
+    - name: Create backend archive
+      working-directory: ./backend
+      run: |
+        # Generate requirements.txt
+        uv export --format requirements-txt --no-editable > requirements.txt
+        
+        # Create deployment archive
+        tar -czf ../shankha-backend-${{ github.ref_name }}.tar.gz \
+          --exclude='__pycache__' \
+          --exclude='.venv' \
+          --exclude='.pytest_cache' \
+          --exclude='*.pyc' \
+          .
+    
+    - name: Create docker-compose archive
+      run: |
+        tar -czf shankha-compose-${{ github.ref_name }}.tar.gz \
+          docker-compose.yml \
+          justfile \
+          README.md \
+          ARCHITECTURE.md
+    
+    - name: Generate changelog
+      run: |
+        # Extract changelog for this version
+        echo "# Shankha Release ${{ github.ref_name }}" > RELEASE_NOTES.md
+        echo "" >> RELEASE_NOTES.md
+        
+        # Add git log since last tag
+        git log $(git describe --tags --abbrev=0 HEAD^)..HEAD --pretty=format:"- %s" >> RELEASE_NOTES.md || echo "- Initial release" >> RELEASE_NOTES.md
+        
+        echo "" >> RELEASE_NOTES.md
+        echo "## Docker Image" >> RELEASE_NOTES.md
+        echo "\`\`\`bash" >> RELEASE_NOTES.md
+        echo "docker pull ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }}" >> RELEASE_NOTES.md
+        echo "\`\`\`" >> RELEASE_NOTES.md
+        
+        cat RELEASE_NOTES.md
+    
+    - name: Upload release assets
+      uses: softprops/action-gh-release@v1
+      with:
+        files: |
+          shankha-backend-${{ github.ref_name }}.tar.gz
+          shankha-compose-${{ github.ref_name }}.tar.gz
+          scripts/dist/*.whl
+          scripts/dist/shankha*
+        body_path: RELEASE_NOTES.md
+        draft: false
+        prerelease: ${{ contains(github.ref_name, '-') }}
+
+  deploy-docs:
+    name: Deploy Documentation
+    runs-on: ubuntu-latest
+    needs: [build-and-test]
+    if: github.event_name == 'release'
+    
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    
+    - name: Install uv
+      run: pip install uv
+    
+    - name: Generate API documentation
+      working-directory: ./backend
+      run: |
+        uv sync --dev
+        
+        # Generate OpenAPI spec
+        uv run python -c "
+        from main import app
+        import json
+        with open('openapi.json', 'w') as f:
+            json.dump(app.openapi(), f, indent=2)
+        "
+        
+        # Create docs directory
+        mkdir -p docs
+        mv openapi.json docs/
+        
+        # Copy project documentation
+        cp ../README.md docs/
+        cp ../ARCHITECTURE.md docs/
+        cp ../DEPLOYMENT.md docs/ || true
+    
+    - name: Setup Pages
+      uses: actions/configure-pages@v4
+    
+    - name: Upload pages artifact
+      uses: actions/upload-pages-artifact@v3
+      with:
+        path: backend/docs/
+    
+    - name: Deploy to GitHub Pages
+      id: deployment
+      uses: actions/deploy-pages@v4
+
+  notify-deployment:
+    name: Notify Deployment
+    runs-on: ubuntu-latest
+    needs: [publish-docker-image, create-release-assets, deploy-docs]
+    if: always() && github.event_name == 'release'
+    
+    steps:
+    - name: Create deployment notification
+      run: |
+        echo "🐚 Shankha ${{ github.ref_name }} has been released!"
+        echo "Docker image: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }}"
+        echo "Release assets: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}"
+        
+        # You can add notification integrations here (Slack, Discord, etc.)
+        # Example:
+        # curl -X POST -H 'Content-type: application/json' \
+        #   --data '{"text":"🐚 Shankha ${{ github.ref_name }} released!"}' \
+        #   ${{ secrets.SLACK_WEBHOOK_URL }}

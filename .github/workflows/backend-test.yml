@@ -1,0 +1,338 @@
+name: Backend Tests
+
+on:
+  push:
+    branches: [ main, develop, feat/* ]
+    paths: 
+      - 'backend/**'
+      - '.github/workflows/backend-test.yml'
+  pull_request:
+    branches: [ main, develop ]
+    paths: 
+      - 'backend/**'
+      - '.github/workflows/backend-test.yml'
+
+env:
+  PYTHON_VERSION: "3.12"
+  UV_VERSION: "latest"
+
+jobs:
+  lint-and-format:
+    name: Lint and Format Check
+    runs-on: ubuntu-latest
+    
+    defaults:
+      run:
+        working-directory: ./backend
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Install uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: ${{ env.UV_VERSION }}
+        enable-cache: true
+    
+    - name: Set up Python
+      run: uv python install ${{ env.PYTHON_VERSION }}
+    
+    - name: Install dependencies
+      run: uv sync --dev
+    
+    - name: Lint with ruff
+      run: uv run ruff check . --output-format=github
+    
+    - name: Check formatting with black
+      run: uv run black --check --diff .
+    
+    - name: Type check with mypy
+      run: uv run mypy . --junit-xml=mypy-results.xml
+      continue-on-error: true
+    
+    - name: Upload mypy results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: mypy-results
+        path: backend/mypy-results.xml
+        retention-days: 7
+
+  test:
+    name: Test Suite
+    runs-on: ubuntu-latest
+    needs: lint-and-format
+    
+    defaults:
+      run:
+        working-directory: ./backend
+    
+    strategy:
+      fail-fast: false
+      matrix:
+        test-type: 
+          - unit
+          - integration
+          - websocket
+    
+    services:
+      kafka:
+        image: apache/kafka:3.7.0
+        ports:
+          - 9092:9092
+          - 9093:9093
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+          KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+          KAFKA_LOG_DIRS: /var/lib/kafka/data
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+        options: >-
+          --name kafka
+          --health-cmd="/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"
+          --health-interval=30s
+          --health-timeout=10s
+          --health-retries=3
+          --health-start-period=60s
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Install uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: ${{ env.UV_VERSION }}
+        enable-cache: true
+        cache-dependency-glob: "backend/uv.lock"
+    
+    - name: Set up Python
+      run: uv python install ${{ env.PYTHON_VERSION }}
+    
+    - name: Install dependencies
+      run: uv sync --dev
+    
+    - name: Wait for Kafka to be ready
+      run: |
+        timeout=30
+        while [ $timeout -gt 0 ]; do
+          if docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1; then
+            echo "Kafka is ready"
+            break
+          fi
+          echo "Waiting for Kafka... ($timeout seconds remaining)"
+          sleep 2
+          timeout=$((timeout - 2))
+        done
+        if [ $timeout -le 0 ]; then
+          echo "Timeout waiting for Kafka"
+          exit 1
+        fi
+    
+    - name: Run unit tests
+      if: matrix.test-type == 'unit'
+      env:
+        KAFKA_BOOTSTRAP_SERVERS: localhost:9092
+      run: |
+        uv run pytest tests/ \
+          -m "not integration and not websocket and not slow" \
+          --junitxml=test-results-unit.xml \
+          --cov=. \
+          --cov-report=xml:coverage-unit.xml \
+          --cov-report=term-missing \
+          -v
+    
+    - name: Run integration tests
+      if: matrix.test-type == 'integration'
+      env:
+        KAFKA_BOOTSTRAP_SERVERS: localhost:9092
+      run: |
+        uv run pytest tests/ \
+          -m "integration" \
+          --junitxml=test-results-integration.xml \
+          --cov=. \
+          --cov-report=xml:coverage-integration.xml \
+          --cov-report=term-missing \
+          -v
+    
+    - name: Run WebSocket tests
+      if: matrix.test-type == 'websocket'
+      env:
+        KAFKA_BOOTSTRAP_SERVERS: localhost:9092
+      run: |
+        uv run pytest tests/ \
+          -m "websocket" \
+          --junitxml=test-results-websocket.xml \
+          --cov=. \
+          --cov-report=xml:coverage-websocket.xml \
+          --cov-report=term-missing \
+          -v
+    
+    - name: Upload test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: test-results-${{ matrix.test-type }}
+        path: backend/test-results-*.xml
+        retention-days: 7
+    
+    - name: Upload coverage reports
+      uses: codecov/codecov-action@v4
+      if: always()
+      with:
+        file: backend/coverage-${{ matrix.test-type }}.xml
+        flags: backend,${{ matrix.test-type }}
+        name: backend-${{ matrix.test-type }}-coverage
+        token: ${{ secrets.CODECOV_TOKEN }}
+
+  docker-build:
+    name: Docker Build Test
+    runs-on: ubuntu-latest
+    needs: [lint-and-format]
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+    
+    - name: Generate requirements.txt
+      working-directory: ./backend
+      run: |
+        pip install uv
+        uv export --format requirements-txt --no-editable | sed '/^\.$/d' > requirements.txt
+    
+    - name: Build Docker image
+      uses: docker/build-push-action@v5
+      with:
+        context: ./backend
+        push: false
+        tags: shankha-backend:test
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        platforms: linux/amd64
+    
+    - name: Test Docker image
+      run: |
+        docker run --rm -d --name shankha-test \
+          -p 7845:7845 \
+          -e SERVICE_DISCOVERY_ENABLED=false \
+          shankha-backend:test
+        
+        # Wait for container to start
+        sleep 10
+        
+        # Test health endpoint
+        curl -f http://localhost:7845/health
+        
+        # Cleanup
+        docker stop shankha-test
+
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    needs: [lint-and-format]
+    
+    defaults:
+      run:
+        working-directory: ./backend
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Install uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: ${{ env.UV_VERSION }}
+    
+    - name: Set up Python
+      run: uv python install ${{ env.PYTHON_VERSION }}
+    
+    - name: Install dependencies
+      run: uv sync --dev
+    
+    - name: Run bandit security scan
+      run: |
+        uv add --dev bandit[toml]
+        uv run bandit -r . -f json -o bandit-results.json || true
+        uv run bandit -r . -f txt
+      continue-on-error: true
+    
+    - name: Upload security scan results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: security-scan-results
+        path: backend/bandit-results.json
+        retention-days: 7
+
+  performance-test:
+    name: Performance Test
+    runs-on: ubuntu-latest
+    needs: [test]
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    
+    defaults:
+      run:
+        working-directory: ./backend
+    
+    services:
+      kafka:
+        image: apache/kafka:3.7.0
+        ports:
+          - 9092:9092
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+          KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Install uv
+      uses: astral-sh/setup-uv@v3
+      with:
+        version: ${{ env.UV_VERSION }}
+        enable-cache: true
+    
+    - name: Set up Python
+      run: uv python install ${{ env.PYTHON_VERSION }}
+    
+    - name: Install dependencies
+      run: uv sync --dev
+    
+    - name: Run performance tests
+      env:
+        KAFKA_BOOTSTRAP_SERVERS: localhost:9092
+      run: |
+        uv run pytest tests/ \
+          -m "slow" \
+          --junitxml=test-results-performance.xml \
+          -v
+    
+    - name: Upload performance test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: performance-test-results
+        path: backend/test-results-performance.xml
+        retention-days: 7
